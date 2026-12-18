@@ -1,11 +1,14 @@
 
-name: Build Android APK
+name: Build Mobile Control Center APK
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -21,15 +24,9 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK
         run: |
-          SDK="$ANDROID_HOME"
-          SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-
-          if [ ! -f "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$SDK/cmdline-tools" -name sdkmanager -type f | head -n 1)
-          fi
-
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
           yes | "$SDKMANAGER" --licenses || true
           "$SDKMANAGER" --install "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
@@ -38,18 +35,41 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Extract project ZIP
+      - name: Extract project
         run: |
-          unzip -o mobile-control-center.zip -d .
+          mkdir -p extracted
+          unzip -o mobile-control-center.zip -d extracted
 
-      - name: Build APK
+      - name: Locate Android project
         run: |
-          gradle -p mobile-control-center assembleDebug
+          PROJECT=$(find extracted -type f -name settings.gradle.kts -print -quit)
+          if [ -z "$PROJECT" ]; then
+            PROJECT=$(find extracted -type f -name settings.gradle -print -quit)
+          fi
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: Gradle project not found"
+            find extracted -maxdepth 5 -type f
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$PROJECT")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project found: $PROJECT_DIR"
+
+      - name: Build debug APK
+        run: gradle -p "$PROJECT_DIR" assembleDebug
+
+      - name: Locate APK
+        run: |
+          APK=$(find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/debug/*.apk' -print -quit)
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK not generated"
+            exit 1
+          fi
+          echo "APK=$APK" >> "$GITHUB_ENV"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Mobile-Control-Center-APK
-          path: mobile-control-center/app/build/outputs/apk/debug/*.apk
+          path: ${{ env.APK }}
           if-no-files-found: error
-          
